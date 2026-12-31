@@ -34,29 +34,21 @@ SEMVER = r"\d+\.\d+\.\d+(?:-alpha\.\d+)?"
 PEP440 = r"\d+\.\d+\.\d+(?:a\d+)?"
 
 
-def replace_all(path: Path, pattern: re.Pattern, replacement: str) -> bool:
-    """Rewrite every match of pattern in path. True if the file changed.
+def replace_all(
+    path: Path, original: str, pattern: re.Pattern, replacement: str
+) -> str:
+    """Apply an edit in memory, failing if the version carrier is absent.
 
-    A file with no match at all is an error: it means the format changed and
-    a version would silently go un-bumped. Lockfiles carry the version more
-    than once, so every occurrence is replaced rather than just the first.
-
-    newline="" on both ends so line endings survive untouched; without it
-    Python rewrites every line of the file and the diff becomes unreadable.
+    Lockfiles carry the version more than once, so every occurrence is
+    replaced rather than just the first.
     """
-    with open(path, encoding="utf-8", newline="") as f:
-        original = f.read()
     updated, count = pattern.subn(replacement, original)
     if count == 0:
         raise SystemExit(
             f"{path}: no match for {pattern.pattern!r}. "
             "The file's format has changed; update this script."
         )
-    if updated == original:
-        return False
-    with open(path, "w", encoding="utf-8", newline="") as f:
-        f.write(updated)
-    return True
+    return updated
 
 
 def set_version(
@@ -194,12 +186,27 @@ def set_version(
             edits.append((lockfile, cad_lock_pattern, rf"\g<1>{full}\g<2>"))
             edits.append((lockfile, lock_pin_pattern, rf"\g<1>{full}\g<2>"))
 
-    changed = []
+    # Validate all version carriers before writing any file. Some carriers
+    # require several edits, so apply later edits to the already staged text.
+    originals = {}
+    updated = {}
     for relative, pattern, replacement in edits:
         path = root / relative
-        if not path.exists():
-            raise SystemExit(f"{relative}: not found. Has it moved?")
-        if replace_all(path, pattern, replacement) and relative not in changed:
+        if relative not in originals:
+            if not path.exists():
+                raise SystemExit(f"{relative}: not found. Has it moved?")
+            # Preserve the checkout's line endings, including CRLF.
+            with open(path, encoding="utf-8", newline="") as f:
+                originals[relative] = updated[relative] = f.read()
+        updated[relative] = replace_all(
+            path, updated[relative], pattern, replacement
+        )
+
+    changed = []
+    for relative, content in updated.items():
+        if content != originals[relative]:
+            with open(root / relative, "w", encoding="utf-8", newline="") as f:
+                f.write(content)
             changed.append(relative)
     return changed
 
