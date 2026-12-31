@@ -189,9 +189,21 @@ def test_rust_carrier_that_stops_matching_fails(repo):
     lock.write_text(
         text.replace('name = "manifold-csg"\n', 'name = "manifold-csg"\n\n', 1)
     )
+    before = {p: p.read_bytes() for p in repo.rglob("*") if p.is_file()}
     result = run(repo, "4.1.0")
     assert result.returncode != 0
     assert "Cargo.lock: no match" in result.stderr, result.stderr
+    assert {p: p.read_bytes() for p in repo.rglob("*") if p.is_file()} == before
+
+
+def test_missing_carrier_leaves_files_unchanged(repo):
+    (repo / "bindings/rust/Cargo.lock").unlink()
+    before = {p: p.read_bytes() for p in repo.rglob("*") if p.is_file()}
+    result = run(repo, "4.1.0")
+    assert result.returncode != 0
+    assert "Cargo.lock: not found" in result.stderr, result.stderr
+    assert {p: p.read_bytes() for p in repo.rglob("*") if p.is_file()} == before
+
 
 
 @pytest.mark.parametrize(
